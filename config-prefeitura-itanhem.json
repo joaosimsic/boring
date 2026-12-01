@@ -1,0 +1,27 @@
+{
+  "orderId": "4229614250",
+  "postSource": {
+    "type": "wordpress",
+    "apiUrl": "https://thmais.com.br/wp-json/wp/v2",
+    "category": "baixada-santista",
+    "dateRange": { "start": "2026-10-21", "end": "2026-11-03" }
+  },
+  "outputDir": "./screenshots",
+  "cropToAd": false,
+  "dfp": {
+    "networkCode": "19028704",
+    "adUnitPrefix": "19028704/ThMais",
+    "maxWaitMs": 45000,
+    "minInkStdDev": 8
+  },
+  "format": "jpeg",
+  "jpegQuality": 40,
+  "timeout": 30000,
+  "pollTimeout": 15000,
+  "viewport": { "width": 1920, "height": 1080 },
+  "concurrency": 4,
+  "sizeTolerance": 0,
+  "compression": 9,
+  "headless": true,
+  "combineMatchingAds": false
+}

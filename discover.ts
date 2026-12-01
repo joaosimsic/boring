@@ -14,6 +14,7 @@ import {
  * hand-written `ads` array would have listed. DRAFT and ARCHIVED are excluded.
  */
 const CAPTURED_STATUSES = new Set(["DELIVERING", "PAUSED", "COMPLETED"]);
+const MOBILE_VIEWPORT = { width: 390, height: 844 };
 
 export interface SkippedCreative {
   lineItemId?: string;
@@ -121,7 +122,10 @@ export async function discoverAds(
       id: creativeId,
       label: `${lineItem.name ?? lineItem.id} / ${creative.name ?? creativeId}`,
       campaign: lineItem.name,
-      viewport: config.viewport,
+      viewport:
+        creative.width <= 400 && creative.height <= 100
+          ? MOBILE_VIEWPORT
+          : config.viewport,
       width: creative.width,
       height: creative.height,
       queryParams: {

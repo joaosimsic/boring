@@ -12,14 +12,20 @@ import { getBrowser } from "./browser";
 import sharp from "sharp";
 import type { Page } from "playwright";
 
+export function campaignSlug(campaign: string): string {
+  return campaign
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9-_]/g, "");
+}
+
 export function buildOutputPath(job: CaptureJob, config: Config): string {
   const [yyyy, mm, dd] = job.post.date.split("-");
   const campaign = job.ad.campaign ?? job.ads.find((a) => a.campaign)?.campaign;
   if (campaign) {
-    const slug = campaign
-      .toLowerCase()
-      .replace(/\s+/g, "-")
-      .replace(/[^a-z0-9-_]/g, "");
+    const slug = campaignSlug(campaign);
     if (job.ads.length === 1) {
       const ad = job.ad;
       return `${config.outputDir}/${slug}/${ad.width}x${ad.height}-${ad.id}-${dd}-${mm}-${yyyy}.${config.format}`;
@@ -66,12 +72,12 @@ export function selectFrame(
   return { id: best.id, width: best.width, height: best.height, ours: best.ours };
 }
 
-export async function findAdFrame(
+export async function findAdFrames(
   page: Page,
   width: number,
   height: number,
   prefix?: string,
-): Promise<AdFrame | null> {
+): Promise<AdFrame[]> {
   const frames = await page.evaluate(
     (opts: { w: number; h: number; prefix?: string }) => {
       const all = Array.from(
@@ -92,12 +98,23 @@ export async function findAdFrame(
           ...f,
           drift: Math.abs(f.width - opts.w) + Math.abs(f.height - opts.h),
         }))
-        .filter((f) => f.drift <= 4);
+        .filter((f) => f.drift <= 4)
+        .sort((a, b) => Number(b.ours) - Number(a.ours) || a.drift - b.drift)
+        .map(({ id, width: w, height: h, ours }) => ({ id, width: w, height: h, ours }));
     },
     { w: width, h: height, prefix },
   );
 
-  return selectFrame(frames, prefix);
+  return frames;
+}
+
+export async function findAdFrame(
+  page: Page,
+  width: number,
+  height: number,
+  prefix?: string,
+): Promise<AdFrame | null> {
+  return (await findAdFrames(page, width, height, prefix))[0] ?? null;
 }
 
 export async function inkStdDev(buffer: Buffer): Promise<number> {
@@ -210,6 +227,7 @@ export async function captureJob(job: CaptureJob, config: Config): Promise<Captu
     let hasInk = false;
     let assetMatch = false;
     let bestDifference: number | null = null;
+    let frames: AdFrame[] = [];
 
     const reference = job.ad.referenceAssetUrl
       ? await fetch(job.ad.referenceAssetUrl)
@@ -237,22 +255,46 @@ export async function captureJob(job: CaptureJob, config: Config): Promise<Captu
           )
         : undefined;
 
-      frame = await findAdFrame(page, width, height, prefix);
+      frames = await findAdFrames(page, width, height, prefix);
 
+      frame = null;
       hasInk = false;
       assetMatch = false;
-      if (frame) {
+      bestDifference = null;
+
+      for (const candidate of frames) {
         const shot = await page
-          .locator(`iframe[id="${frame.id}"]`)
+          .locator(`iframe[id="${candidate.id}"]`)
           .screenshot({ timeout: 10000 })
           .catch(() => null);
-        if (shot) {
-          hasInk = (await inkStdDev(shot)) >= minInk;
-          if (reference) {
-            const cmp = await imagesMatch(shot, reference);
-            assetMatch = cmp.match;
-            bestDifference = cmp.difference;
-          }
+        if (!shot) continue;
+
+        const ink = (await inkStdDev(shot)) >= minInk;
+        let difference: number | null = null;
+        let matches = false;
+        if (reference) {
+          const cmp = await imagesMatch(shot, reference);
+          difference = cmp.difference;
+          matches = cmp.match;
+        }
+
+        const better =
+          !frame ||
+          (difference !== null &&
+            (bestDifference === null || difference < bestDifference));
+        if (better) {
+          frame = candidate;
+          hasInk = ink;
+          assetMatch = matches;
+          bestDifference = difference;
+        }
+
+        if (ink && matches) {
+          frame = candidate;
+          hasInk = true;
+          assetMatch = true;
+          bestDifference = difference;
+          break;
         }
       }
 
@@ -371,25 +413,37 @@ async function encode(buffer: Buffer, config: Config): Promise<Buffer> {
   return buffer;
 }
 
+async function normalizedImage(buffer: Buffer, page = 0): Promise<Buffer> {
+  return sharp(buffer, { page })
+    .resize(32, 32, { fit: "fill" })
+    .greyscale()
+    .raw()
+    .toBuffer();
+}
+
 export async function imagesMatch(
   candidate: Buffer,
   reference: Buffer,
   tolerance = 18,
 ): Promise<{ match: boolean; difference: number }> {
-  const norm = async (buf: Buffer) =>
-    sharp(buf)
-      .resize(32, 32, { fit: "fill" })
-      .greyscale()
-      .raw()
-      .toBuffer();
+  const [a, meta] = await Promise.all([
+    normalizedImage(candidate),
+    sharp(reference).metadata(),
+  ]);
+  const pages = Math.min(Math.max(1, meta.pages ?? 1), 50);
+  let best = 255;
 
-  const [a, b] = await Promise.all([norm(candidate), norm(reference)]);
-  if (a.length !== b.length) return { match: false, difference: 255 };
+  for (let page = 0; page < pages; page++) {
+    const b = await normalizedImage(reference, page);
+    if (a.length !== b.length) continue;
 
-  let total = 0;
-  for (let i = 0; i < a.length; i++) total += Math.abs(a[i]! - b[i]!);
-  const difference = total / a.length;
-  return { match: difference <= tolerance, difference };
+    let total = 0;
+    for (let i = 0; i < a.length; i++) total += Math.abs(a[i]! - b[i]!);
+    const difference = total / a.length;
+    if (difference < best) best = difference;
+  }
+
+  return { match: best <= tolerance, difference: best };
 }
 
 export function isTransient(error?: string): boolean {

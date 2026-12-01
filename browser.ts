@@ -20,8 +20,10 @@ export async function getBrowser(headless: boolean = true): Promise<Browser> {
       const { chromium: extraChromium } = await import("playwright-extra");
       const stealth = stealthPlugin();
       const patchedChromium = extraChromium.use(stealth);
+      const executablePath = Bun.env.CHROME_PATH;
       browser = await patchedChromium.launch({
         headless,
+        ...(executablePath ? { executablePath } : {}),
         args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
       });
     } finally {

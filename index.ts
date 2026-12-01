@@ -3,7 +3,7 @@
 import { loadConfig } from "./config";
 import { fetchPostsFromWordPress } from "./wordpress";
 import { matchAds } from "./matcher";
-import { buildOutputPath, processJobs } from "./screenshotter";
+import { buildOutputPath, campaignSlug, processJobs } from "./screenshotter";
 import { closeBrowser } from "./browser";
 import { dfpConfigured } from "./dfp";
 import { resolvePreviewUrls, runPreflight } from "./preview";
@@ -26,6 +26,17 @@ for (let i = 0; i < args.length; i++) {
   } else if (arg === "--max-creatives" && i + 1 < args.length) {
     maxCreatives = Number.parseInt(args[++i]!, 10) || 0;
   }
+}
+
+async function createZip(outputDir: string, archiveName: string, sourceName: string): Promise<void> {
+  const zip = Bun.which("zip");
+  if (zip) {
+    await Bun.$`cd ${outputDir} && ${zip} -r ${archiveName} ${sourceName}`.quiet();
+    return;
+  }
+  const python = Bun.which("python3") ?? Bun.which("python");
+  if (!python) throw new Error("Need either zip or python3 to create archives");
+  await Bun.$`cd ${outputDir} && ${python} -m zipfile -c ${archiveName} ${sourceName}`.quiet();
 }
 
 async function main() {
@@ -169,16 +180,14 @@ async function main() {
         jobs
           .map((j) => {
             const c = j.ad.campaign ?? j.ads.find((a) => a.campaign)?.campaign;
-            return c
-              ? c.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-_]/g, "")
-              : null;
+            return c ? campaignSlug(c) : null;
           })
           .filter((v): v is string => Boolean(v)),
       ),
     ];
     for (const slug of campaignSlugs) {
       console.log(`  → zipping ${slug} → ${config.outputDir}/${slug}.zip`);
-      await Bun.$`cd ${config.outputDir} && zip -r ${slug}.zip ${slug}`.quiet();
+      await createZip(config.outputDir, `${slug}.zip`, slug);
       const zipSize = await Bun.file(`${config.outputDir}/${slug}.zip`).size;
       if (zipSize > 20 * 1024 * 1024) {
         console.warn(
@@ -190,7 +199,7 @@ async function main() {
     const adIds = [...new Set(jobs.map((j) => j.ads.map((a) => a.id).join("+")))];
     for (const id of adIds) {
       console.log(`  → zipping ${id} → ${config.outputDir}/${id}.zip`);
-      await Bun.$`cd ${config.outputDir} && zip -r ${id}.zip ${id}`.quiet();
+      await createZip(config.outputDir, `${id}.zip`, id);
     }
   }
 

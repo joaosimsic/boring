@@ -2,6 +2,7 @@ import type { Ad, Post } from "./types";
 import type { PreviewUrlMap } from "./matcher";
 import { previewKey } from "./matcher";
 import {
+  DfpError,
   describeAssociation,
   dfpConfigured,
   getCreative,
@@ -9,6 +10,9 @@ import {
   getPreviewUrl,
 } from "./dfp";
 import type { AssociationInfo } from "./dfp";
+
+const PREVIEW_MIN_INTERVAL_MS = 600;
+const PREVIEW_MAX_ATTEMPTS = 5;
 
 export interface PreflightReport {
   adId: string;
@@ -185,12 +189,43 @@ export async function resolvePreviewUrls(
   let done = 0;
   let failed = 0;
 
+  // Ad Manager allows roughly two requests per second on non-360 networks; serializing
+  // preview generation avoids QuotaError bursts when screenshot concurrency is higher.
+  let gate: Promise<void> = Promise.resolve();
+  function rateLimited<T>(task: () => Promise<T>): Promise<T> {
+    const result = gate.then(() => task(), () => task());
+    gate = result.then(
+      () => Bun.sleep(PREVIEW_MIN_INTERVAL_MS),
+      () => Bun.sleep(PREVIEW_MIN_INTERVAL_MS),
+    );
+    return result;
+  }
+
+  async function generatePreview(ad: Ad, post: Post): Promise<string> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await rateLimited(() =>
+          getPreviewUrl(ad.preview!.lineItemId, ad.preview!.creativeId, post.url),
+        );
+      } catch (err) {
+        const quotaExceeded = err instanceof DfpError && err.reason === "EXCEEDED_QUOTA";
+        if (!quotaExceeded || attempt >= PREVIEW_MAX_ATTEMPTS) throw err;
+        const delay = 5000 * 2 ** (attempt - 1);
+        console.warn(
+          `  ⏳ Ad Manager quota exceeded for ${ad.label} on ${post.date}; ` +
+            `retrying in ${delay / 1000}s`,
+        );
+        await Bun.sleep(delay);
+      }
+    }
+  }
+
   async function worker(): Promise<void> {
     while (index < targets.length) {
       const target = targets[index++]!;
       const { ad, post } = target;
       try {
-        const url = await getPreviewUrl(ad.preview!.lineItemId, ad.preview!.creativeId, post.url);
+        const url = await generatePreview(ad, post);
         map.set(previewKey(ad.id, post.url), url);
       } catch (err) {
         failed++;

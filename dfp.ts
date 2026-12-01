@@ -158,11 +158,13 @@ function parseCreative(rval: XmlNode): CreativeInfo {
   return {
     id: textOf(rval, "id"),
     name: textOf(rval, "name"),
+    status: textOf(rval, "status"),
     width: size ? Number(textOf(size, "width")) : undefined,
     height: size ? Number(textOf(size, "height")) : undefined,
     overrideSize: textOf(rval, "overrideSize") === "true",
     advertiserId: textOf(rval, "advertiserId"),
     assetUrl: asset ? textOf(asset, "assetUrl") : undefined,
+    adUnitIds: findAll(rval, "adUnitId").map((n) => n.text.trim()),
   };
 }
 
@@ -467,11 +469,13 @@ export async function listNetworks(settings?: DfpSettings): Promise<NetworkSumma
 export interface CreativeInfo {
   id?: string;
   name?: string;
+  status?: string;
   width?: number;
   height?: number;
   overrideSize: boolean;
   advertiserId?: string;
   assetUrl?: string;
+  adUnitIds: string[];
 }
 
 export interface LineItemInfo {
@@ -635,6 +639,87 @@ export async function getLineItem(
 
   // Results may be wrapped in <results> or inlined directly under <rval>.
   return parseLineItem(first(rval, "results") ?? rval);
+}
+
+export interface AdUnitInfo {
+  id?: string;
+  name?: string;
+  adUnitCode?: string;
+  parentPath?: string;
+  sizes: string[];
+}
+
+export async function getAdUnit(
+  adUnitId: string,
+  settings?: DfpSettings,
+): Promise<AdUnitInfo | null> {
+  const inner =
+    `<getAdUnitsByStatement xmlns="{ns}"><filterStatement>` +
+    `<query>WHERE id = ${escapeXml(adUnitId)}</query>` +
+    `</filterStatement></getAdUnitsByStatement>`;
+  const root = await soapCall("InventoryService", "getAdUnitsByStatement", inner, settings);
+  const rval = first(root, "rval");
+  if (!rval) return null;
+  const node = first(rval, "results") ?? rval;
+  return {
+    id: textOf(node, "id"),
+    name: textOf(node, "name"),
+    adUnitCode: textOf(node, "adUnitCode"),
+    parentPath: textOf(node, "parentPath"),
+    sizes: findAll(node, "adUnitSizes")
+      .map((entry) => sizeOf(first(entry, "size")))
+      .filter((value): value is string => Boolean(value)),
+  };
+}
+
+export interface PlacementInfo {
+  id?: string;
+  name?: string;
+  status?: string;
+  targetedAdUnitIds: string[];
+}
+
+export async function getPlacement(
+  placementId: string,
+  settings?: DfpSettings,
+): Promise<PlacementInfo | null> {
+  const inner =
+    `<getPlacementsByStatement xmlns="{ns}"><filterStatement>` +
+    `<query>WHERE id = ${escapeXml(placementId)}</query>` +
+    `</filterStatement></getPlacementsByStatement>`;
+  const root = await soapCall("PlacementService", "getPlacementsByStatement", inner, settings);
+  const rval = first(root, "rval");
+  if (!rval) return null;
+  const node = first(rval, "results") ?? rval;
+  return {
+    id: textOf(node, "id"),
+    name: textOf(node, "name"),
+    status: textOf(node, "status"),
+    targetedAdUnitIds: findAll(node, "targetedAdUnitIds").map((n) => n.text.trim()),
+  };
+}
+
+export interface SiteInfo {
+  id?: string;
+  url?: string;
+  childNetworkCode?: string;
+  approvalStatus?: string;
+}
+
+export async function getSites(settings?: DfpSettings): Promise<SiteInfo[]> {
+  const inner =
+    `<getSitesByStatement xmlns="{ns}"><filterStatement>` +
+    `<query>WHERE id > 0</query>` +
+    `</filterStatement></getSitesByStatement>`;
+  const root = await soapCall("SiteService", "getSitesByStatement", inner, settings);
+  const rval = first(root, "rval");
+  if (!rval) return [];
+  return findAll(rval, "results").map((node) => ({
+    id: textOf(node, "id"),
+    url: textOf(node, "url"),
+    childNetworkCode: textOf(node, "childNetworkCode"),
+    approvalStatus: textOf(node, "approvalStatus"),
+  }));
 }
 
 export async function describeAssociation(

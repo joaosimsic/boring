@@ -1,10 +1,10 @@
 {
-  "orderId": "4182448031",
+  "orderId": "4203534407",
   "postSource": {
     "type": "wordpress",
     "apiUrl": "https://thmais.com.br/wp-json/wp/v2",
-    "category": "baixada-santista",
-    "dateRange": { "start": "2026-09-04", "end": "2026-09-30" }
+    "category": "campinas",
+    "dateRange": { "start": "2026-10-01", "end": "2026-10-18" }
   },
   "outputDir": "./screenshots",
   "cropToAd": false,
