@@ -1,10 +1,10 @@
 {
-  "orderId": "4203534407",
+  "orderId": "4265428986",
   "postSource": {
     "type": "wordpress",
     "apiUrl": "https://thmais.com.br/wp-json/wp/v2",
     "category": "campinas",
-    "dateRange": { "start": "2026-10-01", "end": "2026-10-18" }
+    "dateRange": { "start": "2026-11-27", "end": "2026-12-06" }
   },
   "outputDir": "./screenshots",
   "cropToAd": false,
